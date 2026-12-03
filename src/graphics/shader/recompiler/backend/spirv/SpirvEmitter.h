@@ -24,6 +24,9 @@ struct Profile {
 	bool relaxed_float = false;
 	// Ray queries: recognized traversal loops trace the dispatch's host TLAS.
 	bool ray_query = false;
+	// Guest pointers via buffer device address (SPIR-V physical storage buffers). Targets without
+	// pointer addressing, such as D3D12 HLSL, set this false; shaders that use it are then refused.
+	bool buffer_device_address = true;
 };
 
 inline constexpr Profile DefaultProfile {};

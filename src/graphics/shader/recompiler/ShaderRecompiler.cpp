@@ -683,6 +683,9 @@ CompileResult CompileProgram(TranslateResult translated, const CompileOptions& o
 	}
 
 	IR::CollectShaderInfo(ir, options.input_info);
+	if (ir.info.uses_dma && !options.profile->buffer_device_address) {
+		EXIT("%s shader uses buffer device addresses, which this target cannot emit", stage);
+	}
 	std::string ir_dump;
 	if (options.dump_ir) {
 		ir_dump = MakeIrDump(translated.cfg_dump, ir);
