@@ -66,6 +66,7 @@ jobs:
           $h = (Get-FileHash Xi4Dps5-Windows-x64.zip -Algorithm SHA256).Hash.ToLower()
           "$h  Xi4Dps5-Windows-x64.zip" | Out-File -Encoding ascii Xi4Dps5-Windows-x64.zip.sha256
           Get-Content Xi4Dps5-Windows-x64.zip.sha256
+          "::notice title=Xi4Dps5-Windows-x64.zip SHA-256::$h"
           "Windows: ``$h``" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
       - name: Smoke test
         shell: pwsh
@@ -85,6 +86,7 @@ jobs:
           Start-Sleep -Seconds 15
           if ($p.HasExited) { throw "kyty_launcher.exe exited early with code $($p.ExitCode)" }
           "kyty_launcher.exe is still running after 15 s: started fine"
+          "::notice title=Windows smoke test::kyty_emulator --help OK; Run-XiRo-Game.cmd reports missing eboot.bin; kyty_launcher.exe ran 15 s"
           Stop-Process -Id $p.Id -Force
       - uses: actions/upload-artifact@v4
         with:
@@ -125,6 +127,7 @@ jobs:
           (cd Xi4Dps5/.. && zip -qry Xi4Dps5-Linux-x86_64.zip Xi4Dps5)
           sha256sum Xi4Dps5-Linux-x86_64.zip | tee Xi4Dps5-Linux-x86_64.zip.sha256
           echo "Linux: \`$(cut -d' ' -f1 Xi4Dps5-Linux-x86_64.zip.sha256)\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Xi4Dps5-Linux-x86_64.zip SHA-256::$(cut -d' ' -f1 Xi4Dps5-Linux-x86_64.zip.sha256)"
       - name: Smoke test
         shell: bash
         run: |
@@ -140,6 +143,7 @@ jobs:
           set +e; QT_QPA_PLATFORM=offscreen timeout 15 ./kyty_launcher; rc=$?; set -e
           echo "exit $rc (124 = still running when stopped)"
           test "$rc" -eq 124
+          echo "::notice title=Linux smoke test::kyty_emulator --help OK; run-xiro-game.sh reports missing eboot.bin; kyty_launcher ran 15 s"
       - name: Game-folder path check (software Vulkan, informational)
         continue-on-error: true
         shell: bash
@@ -186,6 +190,7 @@ jobs:
           (cd Xi4Dps5 && zip -qry ../Xi4Dps5-macOS-x86_64.zip .)
           shasum -a 256 Xi4Dps5-macOS-x86_64.zip | tee Xi4Dps5-macOS-x86_64.zip.sha256
           echo "macOS: \`$(cut -d' ' -f1 Xi4Dps5-macOS-x86_64.zip.sha256)\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Xi4Dps5-macOS-x86_64.zip SHA-256::$(cut -d' ' -f1 Xi4Dps5-macOS-x86_64.zip.sha256)"
       - name: Smoke test
         shell: bash
         run: |
@@ -201,6 +206,7 @@ jobs:
           sleep 15
           kill -0 "$pid"
           echo "KytyPS5.app is still running after 15 s: started fine"
+          echo "::notice title=macOS smoke test::kyty_emulator --help OK; run-xiro-game.sh reports missing eboot.bin; KytyPS5.app ran 15 s"
           kill "$pid" || true
       - uses: actions/upload-artifact@v4
         with:
