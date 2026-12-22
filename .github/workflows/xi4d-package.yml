@@ -1,0 +1,212 @@
+# Xi4Dps5: package a finished KytyPS5 build with the xi4d game folders, start it on clean
+# runners, and upload one zip per system with its SHA-256. Publishes no release.
+name: Xi4Dps5 package and smoke test
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: 'Run id of "Build and Release KytyPS5" to package (blank = newest finished run on main)'
+        required: false
+  push:
+    branches: [ claude/xi4d-games ]
+    paths: [ 'xi4d/**', '.github/workflows/xi4d-package.yml' ]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  pick:
+    name: Pick the build to package
+    runs-on: ubuntu-latest
+    outputs:
+      run_id: ${{ steps.pick.outputs.run_id }}
+      head_sha: ${{ steps.pick.outputs.head_sha }}
+    steps:
+      - id: pick
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_RUN: ${{ inputs.build_run_id }}
+        run: |
+          set -euo pipefail
+          if [ -n "${INPUT_RUN:-}" ]; then
+            id="$INPUT_RUN"
+          else
+            id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?branch=main&status=completed&per_page=1" --jq '.workflow_runs[0].id')
+          fi
+          test -n "$id" && test "$id" != null
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" --jq .head_sha)
+          echo "run_id=$id" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "Packaging build run $id (commit $sha)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  windows:
+    name: Windows x64
+    needs: pick
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: xi4d
+      - uses: actions/download-artifact@v4
+        with:
+          name: KytyPS5-Windows-x64
+          path: Xi4Dps5
+          run-id: ${{ needs.pick.outputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: Add xi4d folder
+        shell: pwsh
+        run: Copy-Item -Recurse xi4d Xi4Dps5/xi4d
+      - name: Zip and checksum
+        shell: pwsh
+        run: |
+          Compress-Archive -Path Xi4Dps5 -DestinationPath Xi4Dps5-Windows-x64.zip
+          $h = (Get-FileHash Xi4Dps5-Windows-x64.zip -Algorithm SHA256).Hash.ToLower()
+          "$h  Xi4Dps5-Windows-x64.zip" | Out-File -Encoding ascii Xi4Dps5-Windows-x64.zip.sha256
+          Get-Content Xi4Dps5-Windows-x64.zip.sha256
+          "Windows: ``$h``" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-Location Xi4Dps5
+          "== kyty_emulator --help =="
+          & .\kyty_emulator.exe --help
+          if ($LASTEXITCODE -ne 0) { throw "kyty_emulator --help exited $LASTEXITCODE" }
+          "== start script on a folder with no eboot.bin =="
+          cmd /c "xi4d\Run-XiRo-Game.cmd XiWorld"
+          if ($LASTEXITCODE -ne 2) { throw "Run-XiRo-Game.cmd should exit 2 without eboot.bin, got $LASTEXITCODE" }
+          cmd /c "xi4d\Run-XiRo-Game.cmd --list"
+          "== kyty_launcher.exe for 15 seconds with no screen =="
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          $p = Start-Process -FilePath .\kyty_launcher.exe -PassThru
+          Start-Sleep -Seconds 15
+          if ($p.HasExited) { throw "kyty_launcher.exe exited early with code $($p.ExitCode)" }
+          "kyty_launcher.exe is still running after 15 s: started fine"
+          Stop-Process -Id $p.Id -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Xi4Dps5-Windows-x64
+          path: |
+            Xi4Dps5-Windows-x64.zip
+            Xi4Dps5-Windows-x64.zip.sha256
+          compression-level: 0
+          if-no-files-found: error
+
+  linux:
+    name: Linux x86_64
+    needs: pick
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: xi4d
+      - uses: actions/download-artifact@v4
+        with:
+          name: KytyPS5-Linux-x86_64
+          path: Xi4Dps5
+          run-id: ${{ needs.pick.outputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: Runtime libraries a desktop already has
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends --yes \
+            libasound2t64 libpulse0 libxkbcommon0 libxkbcommon-x11-0 libegl1 libgl1 libopengl0 \
+            libfontconfig1 libdbus-1-3 libglib2.0-0t64 libxcb-cursor0 xvfb mesa-vulkan-drivers
+      - name: Add xi4d folder
+        run: |
+          cp -r xi4d Xi4Dps5/xi4d
+          chmod +x Xi4Dps5/kyty_* Xi4Dps5/xi4d/run-xiro-game.sh
+      - name: Zip and checksum
+        shell: bash
+        run: |
+          (cd Xi4Dps5/.. && zip -qry Xi4Dps5-Linux-x86_64.zip Xi4Dps5)
+          sha256sum Xi4Dps5-Linux-x86_64.zip | tee Xi4Dps5-Linux-x86_64.zip.sha256
+          echo "Linux: \`$(cut -d' ' -f1 Xi4Dps5-Linux-x86_64.zip.sha256)\`" >> "$GITHUB_STEP_SUMMARY"
+      - name: Smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd Xi4Dps5
+          echo "== missing libraries =="; ldd kyty_emulator | grep 'not found' || echo none
+          echo "== kyty_emulator --help =="; ./kyty_emulator --help
+          echo "== start script on a folder with no eboot.bin =="
+          set +e; ./xi4d/run-xiro-game.sh XiWorld; rc=$?; set -e
+          test "$rc" -eq 2
+          ./xi4d/run-xiro-game.sh --list
+          echo "== kyty_launcher for 15 seconds with no screen =="
+          set +e; QT_QPA_PLATFORM=offscreen timeout 15 ./kyty_launcher; rc=$?; set -e
+          echo "exit $rc (124 = still running when stopped)"
+          test "$rc" -eq 124
+      - name: Game-folder path check (software Vulkan, informational)
+        continue-on-error: true
+        shell: bash
+        run: |
+          # A folder with param.json and a dummy eboot.bin: shows the emulator reads
+          # sce_sys/param.json and opens /app0/eboot.bin from the game folder.
+          tmp=$(mktemp -d); mkdir -p "$tmp/sce_sys"
+          cp xi4d/games/XiWorld/sce_sys/param.json "$tmp/sce_sys/"
+          printf 'not a real game' > "$tmp/eboot.bin"
+          cd Xi4Dps5
+          xvfb-run -a timeout 90 ./xi4d/run-xiro-game.sh "$tmp" --no-splash 2>&1 | tail -40 || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Xi4Dps5-Linux-x86_64
+          path: |
+            Xi4Dps5-Linux-x86_64.zip
+            Xi4Dps5-Linux-x86_64.zip.sha256
+          compression-level: 0
+          if-no-files-found: error
+
+  macos:
+    name: macOS x86_64 (Rosetta 2)
+    needs: pick
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: xi4d
+      - uses: actions/download-artifact@v4
+        with:
+          name: KytyPS5-macOS-x86_64
+          path: upstream
+          run-id: ${{ needs.pick.outputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: Unpack and add xi4d folder
+        run: |
+          mkdir Xi4Dps5
+          (cd Xi4Dps5 && unzip -q ../upstream/KytyPS5-macOS-x86_64.zip)
+          cp -R xi4d Xi4Dps5/xi4d
+          chmod +x Xi4Dps5/xi4d/run-xiro-game.sh
+      - name: Zip and checksum
+        shell: bash
+        run: |
+          (cd Xi4Dps5 && zip -qry ../Xi4Dps5-macOS-x86_64.zip .)
+          shasum -a 256 Xi4Dps5-macOS-x86_64.zip | tee Xi4Dps5-macOS-x86_64.zip.sha256
+          echo "macOS: \`$(cut -d' ' -f1 Xi4Dps5-macOS-x86_64.zip.sha256)\`" >> "$GITHUB_STEP_SUMMARY"
+      - name: Smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd Xi4Dps5
+          file kyty_emulator
+          echo "== kyty_emulator --help =="; ./kyty_emulator --help
+          echo "== start script on a folder with no eboot.bin =="
+          set +e; ./xi4d/run-xiro-game.sh XiWorld; rc=$?; set -e
+          test "$rc" -eq 2
+          echo "== KytyPS5.app for 15 seconds with no screen =="
+          QT_QPA_PLATFORM=offscreen ./KytyPS5.app/Contents/MacOS/KytyPS5 & pid=$!
+          sleep 15
+          kill -0 "$pid"
+          echo "KytyPS5.app is still running after 15 s: started fine"
+          kill "$pid" || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Xi4Dps5-macOS-x86_64
+          path: |
+            Xi4Dps5-macOS-x86_64.zip
+            Xi4Dps5-macOS-x86_64.zip.sha256
+          compression-level: 0
+          if-no-files-found: error

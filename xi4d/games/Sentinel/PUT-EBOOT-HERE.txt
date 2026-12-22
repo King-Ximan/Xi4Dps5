@@ -1,0 +1,16 @@
+XiRo: Sentinel - PS5 game folder for Xi4Dps5
+
+Copy this game's PS5 build into this folder so it looks like this:
+
+  Sentinel/
+    eboot.bin            <- the game's PS5 executable (required)
+    sce_sys/param.json   <- already here (title SENT00001, system software 9.00)
+    sce_module/          <- only if the build ships its own .prx modules
+    (any other game data folders the build uses)
+
+Then run:  Run-XiRo-Game.cmd Sentinel     (Windows)
+       or  ./run-xiro-game.sh Sentinel    (Linux / macOS)
+or open kyty_launcher, add the xi4d/games folder under game folders, and
+pick "XiRo: Sentinel" from the list.
+
+If the build has its own sce_sys/param.json, use that one instead of this one.
